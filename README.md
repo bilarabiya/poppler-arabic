@@ -17,15 +17,9 @@
 
 <div align="center" dir="rtl">
 
-البحث عن `العربية` في الصفحة نفسها
+البحث عن `العربية` في صفحة PDF
 
-**قبل**
-
-<img alt="لا نتائج في poppler الأصلية" src="images/before.png">
-
-**بعد**
-
-<img alt="أربع نتائج بعد الإصلاح" src="images/after.png">
+<p align="center"><img alt="البحث عن العربية في صفحة PDF يلون الكلمة في أربعة مواضع" src="images/demo.gif"></p>
 
 </div>
 
