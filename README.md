@@ -58,7 +58,7 @@ cd poppler-arabic
 
 <div dir="rtl">
 
-ينزل المثبت شفرة poppler من موقعها ويبنيها، ثم يضع المكتبة في <code dir="ltr">~/.local/lib/poppler-arabic</code> ومشغلا صغيرا في <code dir="ltr">~/.local/bin</code>، دون كلمة سر المدير. وهو مجهز لقارئ [zathura](https://pwmt.org/projects/zathura/)، ولغيره اكتب اسمه: <code dir="ltr">./install.sh evince</code>
+ينزل المثبت شفرة poppler من موقعها ويبنيها، ثم يضع المكتبة في <code dir="ltr">&#126;/.local/lib/poppler-arabic</code> ومشغلا صغيرا في <code dir="ltr">&#126;/.local/bin</code>، دون كلمة سر المدير. وهو مجهز لقارئ [zathura](https://pwmt.org/projects/zathura/)، ولغيره اكتب اسمه: <code dir="ltr">./install.sh evince</code>
 
 لإزالة كل شيء: <code dir="ltr">./install.sh undo</code>
 
