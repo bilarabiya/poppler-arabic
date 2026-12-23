@@ -58,7 +58,7 @@ cd poppler-arabic
 
 <div dir="rtl">
 
-ينزل المثبت شفرة poppler من موقعها ويبنيها، ثم يضع المكتبة في `~/.local/lib/poppler-arabic` ومشغلا صغيرا في `~/.local/bin`، دون كلمة سر المدير. وهو مجهز لقارئ [zathura](https://pwmt.org/projects/zathura/)، ولغيره اكتب اسمه: <code dir="ltr">./install.sh evince</code>
+ينزل المثبت شفرة poppler من موقعها ويبنيها، ثم يضع المكتبة في <code dir="ltr">~/.local/lib/poppler-arabic</code> ومشغلا صغيرا في <code dir="ltr">~/.local/bin</code>، دون كلمة سر المدير. وهو مجهز لقارئ [zathura](https://pwmt.org/projects/zathura/)، ولغيره اكتب اسمه: <code dir="ltr">./install.sh evince</code>
 
 لإزالة كل شيء: <code dir="ltr">./install.sh undo</code>
 
@@ -68,7 +68,7 @@ cd poppler-arabic
 2. جرب مع zathura. أما غيره فلم يجرب بعد.
 3. لا يصلح خطأ في الملف نفسه، كملف يخزن جزءا من الحرف على أنه مسافة، ولا نص الكتب المصورة.
 4. البحث يفرق بين أ و ا، وبين ة و ه.
-5. قد تنسخ السنوات `2018-2019` معكوسة.
+5. قد تنسخ السنوات <code dir="ltr">2018-2019</code> معكوسة.
 
 ## للمطورين
 
