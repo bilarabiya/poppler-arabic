@@ -1,0 +1,11 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -3894,6 +4036,8 @@
+     if (startAtLast && haveLastFind) {
+         xStart = lastFindXMin;
+         yStart = lastFindYMin;
++    } else if (!startAtTop && !backward && *xMin == 0 && *yMin == 0) {
++        startAtTop = true;
+     } else if (!startAtTop) {
+         xStart = *xMin;
+         yStart = *yMin;

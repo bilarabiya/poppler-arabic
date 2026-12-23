@@ -1,0 +1,168 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -2836,6 +2836,144 @@
+     coalesce(physLayout, fixedPitch, doHTML, TextOutputDev::minColSpacing1_default);
+ }
+ 
++static bool isArabicMark(Unicode u)
++{
++    return (u >= 0x610 && u <= 0x61a) || (u >= 0x64b && u <= 0x65f) || u == 0x670 || (u >= 0x6d6 && u <= 0x6dc) || (u >= 0x6df && u <= 0x6e4) || u == 0x6e7 || u == 0x6e8 || (u >= 0x6ea && u <= 0x6ed);
++}
++
++void TextPage::attachArabicMarks(TextPool *pool, int rot)
++{
++    struct Mark
++    {
++        TextWord *word;
++        size_t index;
++        double mid;
++    };
++    struct Base
++    {
++        TextWord *word;
++        int charPos;
++        double edge;
++        double start, stop;
++    };
++    const double sign = (rot == 0 || rot == 1) ? 1 : -1;
++    std::vector<Mark> marks;
++    std::vector<Base> bases;
++
++    for (const auto &list : pool->pool) {
++        for (TextWord *word = list.head; word; word = word->next) {
++            if (word->wMode != GfxFont::WritingMode::Horizontal) {
++                continue;
++            }
++            const auto &chars = word->chars;
++            for (size_t i = 0; i < chars.size(); ++i) {
++                const double charEnd = i + 1 < chars.size() ? chars[i + 1].edge : word->edgeEnd;
++                if (!isArabicMark(chars[i].text)) {
++                    if (unicodeTypeR(chars[i].text)) {
++                        bases.push_back({ .word = word, .charPos = chars[i].charPos, .edge = chars[i].edge, .start = chars[i].edge * sign, .stop = charEnd * sign });
++                    }
++                } else if (std::ranges::none_of(chars, [&](const auto &c) { return c.charPos == chars[i].charPos && !isArabicMark(c.text); })) {
++                    marks.push_back({ .word = word, .index = i, .mid = (chars[i].edge + charEnd) / 2 * sign });
++                }
++            }
++        }
++    }
++    if (marks.empty() || bases.empty()) {
++        return;
++    }
++    std::ranges::stable_sort(bases, {}, &Base::charPos);
++    std::ranges::stable_sort(marks, {}, [](const Mark &m) { return m.word->chars[m.index].charPos; });
++
++    const auto sameLine = [](const Base &a, const Base &b) { return fabs(a.word->base - b.word->base) < 0.5 * a.word->fontSize; };
++    int direction = 0;
++    for (size_t i = 1; i < bases.size(); ++i) {
++        if (sameLine(bases[i], bases[i - 1])) {
++            direction += bases[i].start > bases[i - 1].start ? 1 : -1;
++        }
++    }
++
++    struct Attachment
++    {
++        const Base *base;
++        TextWord::CharInfo info;
++    };
++    std::vector<Attachment> attachments;
++    std::vector<Mark> moved;
++    for (const Mark &mark : marks) {
++        const int markPos = mark.word->chars[mark.index].charPos;
++        const auto distance = [&](const Base &b) { return std::max({ b.start - mark.mid, mark.mid - b.stop, 0.0 }); };
++        const auto closest = [&](int position) -> const Base * {
++            const auto range = std::ranges::equal_range(bases, position, {}, &Base::charPos);
++            const auto best = std::ranges::min_element(range, {}, distance);
++            const double size = best->word->fontSize;
++            return distance(*best) <= 0.5 * size && fabs(best->word->base - mark.word->base) <= size ? &*best : nullptr;
++        };
++        const auto following = std::ranges::upper_bound(bases, markPos, {}, &Base::charPos);
++        const Base *after = following != bases.end() ? closest(following->charPos) : nullptr;
++        const Base *before = following != bases.begin() ? closest(std::prev(following)->charPos) : nullptr;
++        const Base *best = after ? after : before;
++        if (after && before) {
++            const bool increasing = sameLine(*before, *after) ? after->start > before->start : direction > 0;
++            best = increasing ? after : before;
++        }
++        if (best) {
++            TextWord::CharInfo info = mark.word->chars[mark.index];
++            info.edge = best->edge;
++            attachments.push_back({ .base = best, .info = info });
++            moved.push_back(mark);
++        }
++    }
++
++    std::ranges::stable_sort(moved, std::ranges::greater {}, &Mark::index);
++    for (const Mark &mark : moved) {
++        TextWord *word = mark.word;
++        auto &chars = word->chars;
++        const double edge = chars[mark.index].edge;
++        const bool first = mark.index == 0, last = mark.index + 1 == chars.size();
++        chars.erase(chars.begin() + mark.index);
++        if (chars.empty()) {
++            continue;
++        }
++        if (last) {
++            word->edgeEnd = edge;
++            (rot == 0 ? word->xMax : rot == 1 ? word->yMax : rot == 2 ? word->xMin : word->yMin) = edge;
++        }
++        if (first) {
++            (rot == 0 ? word->xMin : rot == 1 ? word->yMin : rot == 2 ? word->xMax : word->yMax) = chars.front().edge;
++        }
++    }
++
++    for (const Attachment &attachment : attachments) {
++        const Base &base = *attachment.base;
++        auto &chars = base.word->chars;
++        auto position = std::ranges::find_if(chars, [&](const auto &c) { return c.charPos == base.charPos && c.edge == base.edge && !isArabicMark(c.text); });
++        TextWord::CharInfo info = attachment.info;
++        info.charPos = base.charPos;
++        if (info.text != 0x651) {
++            while (position != chars.begin() && isArabicMark(std::prev(position)->text) && std::prev(position)->edge == info.edge) {
++                --position;
++            }
++        }
++        chars.insert(position, info);
++    }
++
++    for (auto &list : pool->pool) {
++        TextWord *word = list.head;
++        list = {};
++        while (word) {
++            TextWord *next = word->next;
++            word->next = nullptr;
++            if (word->chars.empty()) {
++                delete word;
++            } else {
++                (list.tail ? list.tail->next : list.head) = word;
++                list.tail = word;
++            }
++            word = next;
++        }
++    }
++}
++
+ void TextPage::coalesce(bool physLayout, double fixedPitch, bool doHTML, double minColSpacing1)
+ {
+     TextWord *word0, *word1, *word2;
+@@ -2866,6 +3004,10 @@
+         return;
+     }
+ 
++    for (rot = 0; rot < 4; ++rot) {
++        attachArabicMarks(pools[rot].get(), rot);
++    }
++
+     const UnicodeMap *uMap = globalParams->getTextEncoding();
+     blkList = nullptr;
+     lastBlk = nullptr;
+--- a/poppler/TextOutputDev.h
++++ b/poppler/TextOutputDev.h
+@@ -665,6 +665,7 @@
+     void clear();
+     static void assignColumns(TextLineFrag *frags, int nFrags, bool rot);
+     int dumpFragment(const Unicode *text, int len, const UnicodeMap *uMap, GooString *s) const;
++    void attachArabicMarks(TextPool *pool, int rot);
+     static void adjustRotation(TextLine *line, int start, int end, double *xMin, double *xMax, double *yMin, double *yMax);
+ 
+     bool rawOrder; // keep text in content stream order

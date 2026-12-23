@@ -1,0 +1,50 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -5565,8 +5565,33 @@
+         actualTextX0 = x;
+         actualTextY0 = y;
+     }
+-    actualTextX1 = x + dx;
+-    actualTextY1 = y + dy;
++    const std::vector<Unicode> uni = TextStringToUCS4(actualText.value());
++    if (actualTextNBytes && isRightToLeft(uni.data(), uni.size())) {
++        double x0 = x, y0 = y, w = dx, h = dy;
++        double otherX0 = actualTextX0, otherY0 = actualTextY0, otherX1 = actualTextX1, otherY1 = actualTextY1;
++        if (std::hypot(otherX1 - otherX0, otherY1 - otherY0) >= std::hypot(w, h)) {
++            std::swap(x0, otherX0);
++            std::swap(y0, otherY0);
++            w = otherX1 - x0;
++            h = otherY1 - y0;
++            otherX1 = x + dx;
++            otherY1 = y + dy;
++        }
++        const double length = w * w + h * h;
++        if (length > 0) {
++            const double start = ((otherX0 - x0) * w + (otherY0 - y0) * h) / length;
++            const double end = ((otherX1 - x0) * w + (otherY1 - y0) * h) / length;
++            const double first = std::min({ 0.0, start, end });
++            const double last = std::max({ 1.0, start, end });
++            actualTextX0 = x0 + first * w;
++            actualTextY0 = y0 + first * h;
++            actualTextX1 = x0 + last * w;
++            actualTextY1 = y0 + last * h;
++        }
++    } else {
++        actualTextX1 = x + dx;
++        actualTextY1 = y + dy;
++    }
+     actualTextNBytes += nBytes;
+ }
+ 
+@@ -5587,6 +5612,11 @@
+         // text->addChar()
+         assert(actualText.has_value());
+         std::vector<Unicode> uni = TextStringToUCS4(actualText.value());
++        const auto isAlef = [](Unicode c) { return c == 0x622 || c == 0x623 || c == 0x625 || c == 0x627; };
++        const bool alreadyVisual = uni.size() == 2 && isAlef(uni[0]) && uni[1] == 0x644;
++        if (isRightToLeft(uni.data(), uni.size()) && !alreadyVisual) {
++            std::ranges::reverse(uni);
++        }
+         text->addChar(state, actualTextX0, actualTextY0, actualTextX1 - actualTextX0, actualTextY1 - actualTextY0, 0, actualTextNBytes, uni.data(), uni.size());
+     }
+ 

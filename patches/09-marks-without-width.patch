@@ -1,0 +1,45 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -2638,6 +2638,11 @@
+     curWord = new TextWord(state, rot, curFontSize);
+ }
+ 
++static bool isArabicMark(Unicode u)
++{
++    return (u >= 0x610 && u <= 0x61a) || (u >= 0x64b && u <= 0x65f) || u == 0x670 || (u >= 0x6d6 && u <= 0x6dc) || (u >= 0x6df && u <= 0x6e4) || u == 0x6e7 || u == 0x6e8 || (u >= 0x6ea && u <= 0x6ed);
++}
++
+ void TextPage::addChar(const GfxState *state, double x, double y, double dx, double dy, CharCode c, int nBytes, const Unicode *u, int uLen)
+ {
+     double x1, y1, w1, h1, dx2, dy2, base, sp, delta;
+@@ -2770,10 +2775,15 @@
+         }
+ 
+         // add the characters to the current word
+-        w1 /= uLen;
+-        h1 /= uLen;
++        const int marks = std::count_if(u, u + uLen, isArabicMark);
++        const int letters = marks < uLen ? uLen - marks : uLen;
++        w1 /= letters;
++        h1 /= letters;
++        int letter = 0;
+         for (i = 0; i < uLen; ++i) {
+-            curWord->addChar(curFont, x1 + i * w1, y1 + i * h1, w1, h1, charPos, nBytes, c, u[i], mat);
++            const bool narrow = letters < uLen && isArabicMark(u[i]);
++            curWord->addChar(curFont, x1 + letter * w1, y1 + letter * h1, narrow ? 0 : w1, narrow ? 0 : h1, charPos, nBytes, c, u[i], mat);
++            letter += narrow ? 0 : 1;
+         }
+     }
+     charPos += nBytes;
+@@ -2836,11 +2846,6 @@
+     coalesce(physLayout, fixedPitch, doHTML, TextOutputDev::minColSpacing1_default);
+ }
+ 
+-static bool isArabicMark(Unicode u)
+-{
+-    return (u >= 0x610 && u <= 0x61a) || (u >= 0x64b && u <= 0x65f) || u == 0x670 || (u >= 0x6d6 && u <= 0x6dc) || (u >= 0x6df && u <= 0x6e4) || u == 0x6e7 || u == 0x6e8 || (u >= 0x6ea && u <= 0x6ed);
+-}
+-
+ void TextPage::attachArabicMarks(TextPool *pool, int rot)
+ {
+     struct Mark

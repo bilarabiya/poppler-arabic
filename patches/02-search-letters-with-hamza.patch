@@ -1,0 +1,41 @@
+--- a/poppler/UnicodeTypeTable.cc
++++ b/poppler/UnicodeTypeTable.cc
+@@ -26,6 +26,7 @@
+ //
+ //========================================================================
+ 
++#include <algorithm>
+ #include <cstdlib>
+ #include "CharTypes.h"
+ #include "UnicodeTypeTable.h"
+@@ -682,7 +683,7 @@
+ // decomposition is returned but nothing is written. If @u is its own
+ // decomposition, write @u into @buf and return 1.
+ // If reverseRTL is true, then decompositions of RTL characters will be output
+-// in reverse order.
++// in reverse order, with combining characters kept after their base.
+ static int decomp_compat(Unicode u, Unicode *buf, bool reverseRTL = false)
+ {
+     // decomposition tables stored as lists {character, decomp_length, offset}
+@@ -699,10 +700,17 @@
+                 int length = decomp_table[midpoint].length, i;
+                 if (buf) {
+                     for (i = 0; i < length; ++i) {
+-                        if (unicodeTypeR(u) && reverseRTL) {
+-                            buf[i] = decomp_expansion[offset + length - i - 1];
+-                        } else {
+-                            buf[i] = decomp_expansion[offset + i];
++                        buf[i] = decomp_expansion[offset + i];
++                    }
++                    if (unicodeTypeR(u) && reverseRTL) {
++                        std::reverse(buf, buf + length);
++                        for (i = 0; i < length; ++i) {
++                            int base = i;
++                            while (base < length - 1 && COMBINING_CLASS(buf[base]) != 0) {
++                                ++base;
++                            }
++                            std::reverse(buf + i, buf + base + 1);
++                            i = base;
+                         }
+                     }
+                 }

@@ -1,0 +1,11 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -5170,7 +5170,7 @@
+             yMax = fmax(yMax, blk->yMax);
+             for (i = 0; i < 2; i++) {
+                 d = fmax(blk->xMin - x[i], 0.0) + fmax(x[i] - blk->xMax, 0.0) + fmax(blk->yMin - y[i], 0.0) + fmax(y[i] - blk->yMax, 0.0);
+-                if (!best_block[i] || d < best_d[i] || (!blk->next && !flow->next && x[i] >= fmin(xMax, pageWidth) && y[i] >= fmin(yMax, pageHeight))) {
++                if (!best_block[i] || d < best_d[i] || (!blk->next && !flow->next && (primaryLR ? x[i] >= fmin(xMax, pageWidth) : x[i] <= fmax(xMin, 0.0)) && y[i] >= fmin(yMax, pageHeight))) {
+                     best_block[i] = blk;
+                     best_flow[i] = flow;
+                     best_count[i] = count;

@@ -1,0 +1,31 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -5740,10 +5740,16 @@
+     return found;
+ }
+ 
++static bool isVisualPair(const Unicode *u, int uLen)
++{
++    const auto endsJoining = [](Unicode c) { return (c >= 0x622 && c <= 0x625) || c == 0x627 || c == 0x629 || (c >= 0x62f && c <= 0x632) || c == 0x648 || c == 0x649 || c == 0x671; };
++    return uLen == 2 && endsJoining(u[0]) && !endsJoining(u[1]) && u[1] >= 0x620 && u[1] <= 0x64a;
++}
++
+ void ActualText::addChar(const GfxState *state, double x, double y, double dx, double dy, CharCode c, int nBytes, const Unicode *u, int uLen)
+ {
+     if (!actualText) {
+-        if (uLen > 1 && isRightToLeft(u, uLen)) {
++        if (uLen > 1 && isRightToLeft(u, uLen) && !isVisualPair(u, uLen)) {
+             const std::vector<Unicode> visual(std::make_reverse_iterator(u + uLen), std::make_reverse_iterator(u));
+             text->addChar(state, x, y, dx, dy, c, nBytes, visual.data(), uLen);
+         } else {
+@@ -5804,9 +5810,7 @@
+         // text->addChar()
+         assert(actualText.has_value());
+         std::vector<Unicode> uni = TextStringToUCS4(actualText.value());
+-        const auto isAlef = [](Unicode c) { return c == 0x622 || c == 0x623 || c == 0x625 || c == 0x627; };
+-        const bool alreadyVisual = uni.size() == 2 && isAlef(uni[0]) && uni[1] == 0x644;
+-        if (isRightToLeft(uni.data(), uni.size()) && !alreadyVisual) {
++        if (isRightToLeft(uni.data(), uni.size()) && !isVisualPair(uni.data(), uni.size())) {
+             std::ranges::reverse(uni);
+         }
+         text->addChar(state, actualTextX0, actualTextY0, actualTextX1 - actualTextX0, actualTextY1 - actualTextY0, 0, actualTextNBytes, uni.data(), uni.size());

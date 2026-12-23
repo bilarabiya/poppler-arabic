@@ -1,0 +1,12 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed git base-devel cmake poppler-glib python-gobject zathura
+      - uses: actions/checkout@v4
+      - run: ./install.sh
+      - run: LD_LIBRARY_PATH=$HOME/.local/lib/poppler-arabic python3 tests/test.py -v
+      - run: ./install.sh undo

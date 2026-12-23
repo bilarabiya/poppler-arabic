@@ -1,0 +1,97 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -4319,32 +4319,83 @@
+     finishLine();
+ }
+ 
++static void appendUnicode(Unicode c, const UnicodeMap *uMap, GooString *s)
++{
++    char buf[8];
++    const int n = uMap->mapUnicode(c, buf, sizeof(buf));
++    s->append(buf, n);
++}
++
++static void appendLogical(const std::vector<Unicode> &visual, bool primaryLR, const UnicodeMap *uMap, GooString *s)
++{
++    const auto isDigit = [](Unicode c) { return (c >= 0x30 && c <= 0x39) || (c >= 0x660 && c <= 0x669) || (c >= 0x6f0 && c <= 0x6f9); };
++    const auto leftToRight = [&](Unicode c) { return unicodeTypeL(c) || isDigit(c); };
++    const int len = visual.size();
++    const bool rtl = !primaryLR || std::ranges::count_if(visual, unicodeTypeR) >= std::ranges::count_if(visual, unicodeTypeL);
++    const auto percentAfterDigit = [&](int i) { return (visual[i] == 0x25 || visual[i] == 0x66a) && i > 0 && isDigit(visual[i - 1]); };
++    const auto inside = [&](int i) { return rtl ? leftToRight(visual[i]) || percentAfterDigit(i) : unicodeTypeR(visual[i]); };
++    const auto outside = [&](int i) { return rtl ? unicodeTypeR(visual[i]) : leftToRight(visual[i]); };
++    const int step = rtl ? -1 : 1;
++
++    int i = rtl ? len - 1 : 0;
++    while (i >= 0 && i < len) {
++        if (!inside(i)) {
++            appendUnicode(visual[i], uMap, s);
++            i += step;
++            continue;
++        }
++        int last = i;
++        for (int j = i; j >= 0 && j < len && !outside(j); j += step) {
++            if (inside(j)) {
++                last = j;
++            }
++        }
++        for (int j = last;; j -= step) {
++            appendUnicode(visual[j], uMap, s);
++            if (j == i) {
++                break;
++            }
++        }
++        i = last + step;
++    }
++}
++
+ GooString TextSelectionDumper::getText()
+ {
+     GooString text;
+     const UnicodeMap *uMap;
+-    char space[8], eol[16];
+-    int spaceLen, eolLen;
++    char eol[16];
++    int eolLen;
+ 
+     if (!(uMap = globalParams->getTextEncoding())) {
+         return text;
+     }
+ 
+-    spaceLen = uMap->mapUnicode(0x20, space, sizeof(space));
+     eolLen = uMap->mapUnicode(0x0a, eol, sizeof(eol));
+ 
+-    std::vector<Unicode> uText;
++    std::vector<Unicode> visual;
+     for (size_t i = 0; i < lines.size(); i++) {
+         const auto &line = lines[i];
+-        for (size_t j = 0; j < line.size(); j++) {
+-            const auto &sel = line[j];
++        const auto wordAt = [&](size_t j) -> const TextWordSelection & { return *line[page->primaryLR ? j : line.size() - 1 - j]; };
+ 
+-            uText.resize(sel->end - sel->begin);
+-            std::transform(sel->word->chars.begin() + sel->begin, sel->word->chars.begin() + sel->end, uText.begin(), [](auto &c) { return c.text; });
+-            page->dumpFragment(uText.data(), uText.size(), uMap, &text);
++        visual.clear();
++        for (size_t j = 0; j < line.size(); j++) {
++            const TextWordSelection &sel = wordAt(j);
++            for (int k = sel.begin; k < sel.end; ++k) {
++                visual.push_back(sel.word->chars[k].text);
++            }
++            if (j < line.size() - 1 && sel.word->spaceAfter) {
++                visual.push_back(0x20);
++            }
++        }
+ 
+-            if (j < line.size() - 1 && sel->word->spaceAfter) {
+-                text.append(space, spaceLen);
++        const auto bracket = std::ranges::find_if(visual, [](Unicode c) { return c == 0x28 || c == 0x29; });
++        const bool mirrored = !page->primaryLR && bracket != visual.end() && *bracket == 0x29;
++        if (mirrored || std::ranges::any_of(visual, unicodeTypeR)) {
++            appendLogical(visual, page->primaryLR, uMap, &text);
++        } else {
++            for (Unicode c : visual) {
++                appendUnicode(c, uMap, &text);
+             }
+         }
+         if (i < lines.size() - 1) {

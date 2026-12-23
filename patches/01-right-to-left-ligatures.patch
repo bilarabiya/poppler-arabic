@@ -1,0 +1,31 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -5485,10 +5485,27 @@
+ 
+ ActualText::~ActualText() = default;
+ 
++static bool isRightToLeft(const Unicode *u, int uLen)
++{
++    bool found = false;
++    for (int i = 0; i < uLen; ++i) {
++        if (unicodeTypeL(u[i]) || unicodeTypeNum(u[i])) {
++            return false;
++        }
++        found = found || unicodeTypeR(u[i]);
++    }
++    return found;
++}
++
+ void ActualText::addChar(const GfxState *state, double x, double y, double dx, double dy, CharCode c, int nBytes, const Unicode *u, int uLen)
+ {
+     if (!actualText) {
+-        text->addChar(state, x, y, dx, dy, c, nBytes, u, uLen);
++        if (uLen > 1 && isRightToLeft(u, uLen)) {
++            const std::vector<Unicode> visual(std::make_reverse_iterator(u + uLen), std::make_reverse_iterator(u));
++            text->addChar(state, x, y, dx, dy, c, nBytes, visual.data(), uLen);
++        } else {
++            text->addChar(state, x, y, dx, dy, c, nBytes, u, uLen);
++        }
+         return;
+     }
+ 

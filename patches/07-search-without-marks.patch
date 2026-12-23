@@ -1,0 +1,140 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -3972,6 +3972,43 @@
+     return findText(s, len, startAtTop, stopAtBottom, startAtLast, stopAtLast, caseSensitive, ignoreDiacritics, false, backward, wholeWord, xMin, yMin, xMax, yMax, nullptr, nullptr);
+ }
+ 
++constexpr Unicode arabicTatweel = 0x640;
++
++struct ComparedText
++{
++    Unicode *text = nullptr;
++    int len = 0;
++    const int *idx = nullptr;
++
++    void set(Unicode *normalized, int normalizedLen, const int *normalizedIdx, bool skipMarks, bool skipTatweel)
++    {
++        const auto skipped = [&](Unicode u) { return (skipMarks && isArabicMark(u)) || (skipTatweel && u == arabicTatweel); };
++        if (std::none_of(normalized, normalized + normalizedLen, skipped)) {
++            text = normalized;
++            len = normalizedLen;
++            idx = normalizedIdx;
++            return;
++        }
++        keptText.clear();
++        keptIdx.clear();
++        for (int i = 0; i < normalizedLen; ++i) {
++            if (!skipped(normalized[i])) {
++                keptText.push_back(normalized[i]);
++                keptIdx.push_back(normalizedIdx[i]);
++            }
++        }
++        len = keptText.size();
++        keptText.push_back(0);
++        keptIdx.push_back(normalizedIdx[normalizedLen]);
++        text = keptText.data();
++        idx = keptIdx.data();
++    }
++
++private:
++    std::vector<Unicode> keptText;
++    std::vector<int> keptIdx;
++};
++
+ bool TextPage::findText(const Unicode *s, int len, bool startAtTop, bool stopAtBottom, bool startAtLast, bool stopAtLast, bool caseSensitive, bool ignoreDiacritics, bool matchAcrossLines, bool backward, bool wholeWord, double *xMin,
+                         double *yMin, double *xMax, double *yMax, PDFRectangle *continueMatch, bool *ignoredHyphen)
+ {
+@@ -4029,6 +4066,12 @@
+         }
+     }
+ 
++    const std::span<const Unicode> searched(s2, len);
++    const bool arabic = std::ranges::any_of(searched, unicodeTypeR);
++    const bool skipMarks = arabic && std::ranges::none_of(searched, isArabicMark);
++    const bool skipTatweel = arabic && std::ranges::find(searched, arabicTatweel) == searched.end();
++    ComparedText lineText, nextlineText;
++
+     txt = nullptr;
+     txtSize = 0;
+ 
+@@ -4108,8 +4151,13 @@
+                 nextline->normalized = unicodeNormalizeNFKC(nextline->text, nextline->len, &nextline->normalized_len, &nextline->normalized_idx, true);
+             }
+ 
++            lineText.set(line->normalized, line->normalized_len, line->normalized_idx, skipMarks, skipTatweel);
++            if (matchAcrossLines && nextline) {
++                nextlineText.set(nextline->normalized, nextline->normalized_len, nextline->normalized_idx, skipMarks, skipTatweel);
++            }
++
+             // convert the line to uppercase
+-            m = line->normalized_len;
++            m = lineText.len;
+ 
+             if (ignoreDiacritics) {
+                 if (!line->ascii_translation) {
+@@ -4134,26 +4182,26 @@
+                     if (ignoreDiacritics) {
+                         txt[k] = unicodeToUpper(line->ascii_translation[k]);
+                     } else {
+-                        txt[k] = unicodeToUpper(line->normalized[k]);
++                        txt[k] = unicodeToUpper(lineText.text[k]);
+                     }
+                 }
+                 if (matchAcrossLines && nextline) {
+-                    nextline_len = ignoreDiacritics ? nextline->ascii_len : nextline->normalized_len;
++                    nextline_len = ignoreDiacritics ? nextline->ascii_len : nextlineText.len;
+                     nextline_txt = static_cast<Unicode *>(gmallocn(nextline_len, sizeof(Unicode)));
+                     for (k = 0; k < nextline_len; ++k) {
+-                        nextline_txt[k] = ignoreDiacritics ? unicodeToUpper(nextline->ascii_translation[k]) : unicodeToUpper(nextline->normalized[k]);
++                        nextline_txt[k] = ignoreDiacritics ? unicodeToUpper(nextline->ascii_translation[k]) : unicodeToUpper(nextlineText.text[k]);
+                     }
+                 }
+             } else {
+                 if (ignoreDiacritics) {
+                     txt = line->ascii_translation;
+                 } else {
+-                    txt = line->normalized;
++                    txt = lineText.text;
+                 }
+ 
+                 if (matchAcrossLines && nextline) {
+-                    nextline_len = ignoreDiacritics ? nextline->ascii_len : nextline->normalized_len;
+-                    nextline_txt = ignoreDiacritics ? nextline->ascii_translation : nextline->normalized;
++                    nextline_len = ignoreDiacritics ? nextline->ascii_len : nextlineText.len;
++                    nextline_txt = ignoreDiacritics ? nextline->ascii_translation : nextlineText.text;
+                 }
+             }
+ 
+@@ -4242,11 +4290,11 @@
+                                 normAfterEnd = line->ascii_idx[j + len - 1] + 1;
+                             }
+                         } else {
+-                            normStart = line->normalized_idx[j];
++                            normStart = lineText.idx[j];
+                             if (nextline_txt) {
+-                                normAfterEnd = line->normalized_idx[j + k - n];
++                                normAfterEnd = lineText.idx[j + k - n];
+                             } else {
+-                                normAfterEnd = line->normalized_idx[j + len - 1] + 1;
++                                normAfterEnd = lineText.idx[j + len - 1] + 1;
+                             }
+                         }
+ 
+@@ -4276,7 +4324,7 @@
+                                         }
+ 
+                                         if (continueMatch) {
+-                                            const int *idx = ignoreDiacritics ? nextline->ascii_idx : nextline->normalized_idx;
++                                            const int *idx = ignoreDiacritics ? nextline->ascii_idx : nextlineText.idx;
+                                             int nextEnd = idx[n];
+                                             for (int l = 0; l < n; ++l) {
+                                                 nextEnd = std::max(nextEnd, idx[l] + 1);
+@@ -4308,7 +4356,7 @@
+                 }
+             }
+ 
+-            if (nextline_txt && nextline_txt != nextline->ascii_translation && nextline_txt != nextline->normalized) {
++            if (nextline_txt && nextline_txt != nextline->ascii_translation && nextline_txt != nextlineText.text) {
+                 gfree(nextline_txt);
+             }
+         }
