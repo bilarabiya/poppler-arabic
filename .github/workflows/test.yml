@@ -1,12 +1,42 @@
 name: test
 on: [push, pull_request]
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
-    container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed git base-devel cmake poppler-glib python-gobject zathura
       - uses: actions/checkout@v4
-      - run: ./install.sh
+      - run: mkdir out && docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" ubuntu:24.04 sh /src/release/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: library
+          path: out/*.tar.gz
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed poppler-glib python-gobject zathura zathura-pdf-poppler
+          - image: debian:trixie
+            setup: apt-get update && apt-get install -y python3-gi gir1.2-poppler-0.18 zathura zathura-pdf-poppler curl
+          - image: ubuntu:24.04
+            setup: apt-get update && apt-get install -y python3-gi gir1.2-poppler-0.18 zathura zathura-pdf-poppler curl
+          - image: fedora:latest
+            setup: dnf install -y python3-gobject poppler-glib zathura zathura-pdf-poppler
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.setup }}
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: library
+          path: out
+      - run: |
+          file=$(ls "$PWD"/out/*.tar.gz)
+          sed -i "s/^checksum=.*/checksum=$(sha256sum "$file" | cut -d' ' -f1)/" install.sh
+          POPPLER_ARABIC_FILE=$file ./install.sh
+      - run: ~/.local/bin/zathura --poppler-arabic
       - run: LD_LIBRARY_PATH=$HOME/.local/lib/poppler-arabic python3 tests/test.py -v
       - run: ./install.sh undo

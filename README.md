@@ -39,12 +39,11 @@
 
 ## التثبيت
 
-يعمل مع الإصدار 26.12.0 من poppler وحده، وهو إصدار آرتش اليوم. يتحقق المثبت من ذلك ويتوقف إن اختلف.
+المكتبة جاهزة، حجم تنزيلها نحو 2.3 م.ب، ولا تحتاج إلى بناء ولا إلى كلمة سر المدير. تعمل على أجهزة <code dir="ltr">x86_64</code>، وجربت على آرتش وفيدورا ودبيان 13 وأوبنتو 24.04.
 
 </div>
 
 ```sh
-sudo pacman -S --needed base-devel cmake git
 git clone https://github.com/bilarabiya/poppler-arabic
 cd poppler-arabic
 ./install.sh
@@ -52,13 +51,15 @@ cd poppler-arabic
 
 <div dir="rtl">
 
-ينزل المثبت شفرة poppler من موقعها ويبنيها، ثم يضع المكتبة في <code dir="ltr">&#126;/.local/lib/poppler-arabic</code> ومشغلا صغيرا في <code dir="ltr">&#126;/.local/bin</code>، دون كلمة سر المدير. وهو مجهز لقارئ [zathura](https://pwmt.org/projects/zathura/)، ولغيره اكتب اسمه: <code dir="ltr">./install.sh evince</code>
+يضع المثبت المكتبة في <code dir="ltr">&#126;/.local/lib/poppler-arabic</code> ومشغلا صغيرا في <code dir="ltr">&#126;/.local/bin</code>، ولا يمس مكتبة النظام. وهو مجهز لقارئ [zathura](https://pwmt.org/projects/zathura/)، ولغيره اكتب اسمه: <code dir="ltr">./install.sh evince</code>
+
+تحديث poppler في نظامك لا يوقف الإصلاح، فالمكتبة تحمل poppler كاملا داخلها. ويتأكد المشغل كل مرة أنها ما زالت توافق القارئ، فإن لم توافقه فتحه بمكتبة النظام ونبهك.
 
 لإزالة كل شيء: <code dir="ltr">./install.sh undo</code>
 
 ## حدود معروفة
 
-1. إذا حدث نظامك poppler إلى إصدار أحدث عاد القارئ إلى مكتبة النظام دون تنبيه.
+1. القارئ يستعمل poppler 26.12.0 الذي في المكتبة، فلا تصله إصلاحات poppler الأمنية من نظامك، بل بنسخة جديدة من هنا.
 2. جرب مع zathura. أما غيره فلم يجرب بعد.
 3. لا يصلح خطأ في الملف نفسه، كملف يخزن جزءا من الحرف على أنه مسافة، ولا نص الكتب المصورة.
 4. البحث يفرق بين أ و ا، وبين ة و ه.
@@ -66,7 +67,18 @@ cd poppler-arabic
 
 ## للمطورين
 
-الرقع في `patches` وتطبق بالترتيب. تحتاج الاختبارات إلى python-gobject:
+الرقع في `patches` وتطبق بالترتيب. تبنى المكتبة الجاهزة على أوبنتو 24.04 نظيف:
+
+</div>
+
+```sh
+mkdir -p out
+docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" ubuntu:24.04 sh /src/release/build.sh
+```
+
+<div dir="rtl">
+
+وتحتاج الاختبارات إلى python-gobject:
 
 </div>
 

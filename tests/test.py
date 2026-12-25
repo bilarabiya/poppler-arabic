@@ -1,5 +1,3 @@
-import os
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -29,8 +27,7 @@ def copied(name, rtl=True):
 
 
 def extracted(name):
-    run = subprocess.run(["pdftotext", "-enc", "UTF-8", SAMPLES / name, "-"], capture_output=True, text=True, check=True)
-    return run.stdout.translate(DIRECTIONS)
+    return copied(name).translate(DIRECTIONS)
 
 
 class Search(unittest.TestCase):

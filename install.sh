@@ -1,8 +1,10 @@
 #!/bin/sh
 set -eu
 
-supported=26.12.0
-checksum=1c15f3b4ce790e30bc3c4d32d98efb068a4d48701820ea377d257ced083be024
+version=26.12.0-1
+checksum=9b4ad419410ca6dd2a5c0f73b4102abec97640ddc7c399e5c9b282a28ea1a1f8
+file=poppler-arabic-$version-x86_64.tar.gz
+link=https://github.com/bilarabiya/poppler-arabic/releases/download/$version/$file
 here=$(cd "$(dirname "$0")" && pwd)
 library=$HOME/.local/lib/poppler-arabic
 bin=$HOME/.local/bin
@@ -13,15 +15,19 @@ stop() {
 	exit 1
 }
 
+ours() {
+	[ -f "$1" ] && [ ! -L "$1" ] && [ "$(sed -n 2p "$1" 2>/dev/null | tr -d '\0')" = "library='$library'" ]
+}
+
 if [ "$program" = undo ]; then
-	for file in "$bin"/*; do
-		[ -f "$file" ] && [ ! -L "$file" ] || continue
-		if [ "$(sed -n 2p "$file" 2>/dev/null | tr -d '\0')" = "library='$library'" ]; then
-			rm "$file"
-			echo "أزيل $file"
+	for path in "$bin"/*; do
+		if ours "$path"; then
+			rm "$path"
+			echo "أزيل $path"
 		fi
 	done
-	rm -f "$library"/libpoppler.so.*
+	rm -f "$library"/libpoppler.so.* "$library"/libpoppler-glib.so.8 "$library"/licenses/*.txt
+	[ ! -d "$library/licenses" ] || rmdir "$library/licenses"
 	[ ! -d "$library" ] || rmdir "$library"
 	echo "عاد كل شيء كما كان"
 	exit 0
@@ -30,13 +36,10 @@ fi
 case $program in
 */* | -* | '') stop "الاستعمال: ./install.sh [برنامج] أو ./install.sh undo" ;;
 esac
-
-for tool in cmake make c++ pkg-config curl patch tar sha256sum pdftotext; do
+[ "$(uname -s) $(uname -m)" = "Linux x86_64" ] || stop "النسخة الجاهزة لأجهزة إنتل و AMD ذات 64 بت، على لينكس"
+for tool in curl tar sha256sum ldd; do
 	command -v "$tool" >/dev/null || stop "ينقصك $tool"
 done
-
-installed=$(pdftotext -v 2>&1 | sed -n '1s/.* //p')
-[ "$installed" = "$supported" ] || stop "إصدار poppler عندك $installed، وهذه النسخة للإصدار $supported وحده"
 
 target=
 old_ifs=$IFS
@@ -49,42 +52,49 @@ IFS=$old_ifs
 
 wrapper=$bin/$program
 if [ -e "$wrapper" ] || [ -L "$wrapper" ]; then
-	[ "$(sed -n 2p "$wrapper" 2>/dev/null | tr -d '\0')" = "library='$library'" ] || stop "الملف $wrapper موجود، ولن أستبدله"
+	ours "$wrapper" || stop "الملف $wrapper موجود، ولن أستبدله"
 fi
+
+parts=$({
+	echo "$target"
+	find /usr/lib /usr/lib64 /usr/libexec -path "*/$program/*" -name '*.so*' -type f 2>/dev/null
+} | while read -r path; do
+	path=$(readlink -f "$path")
+	case $path in *' '*) continue ;; esac
+	! grep -q 'libpoppler-glib\.so\.8' "$path" || echo "$path"
+done | sort -u)
+[ -n "$parts" ] || stop "لا يقرأ $program ملفات PDF بمكتبة poppler-glib، فلا ينفعه هذا الإصلاح"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/poppler-arabic.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
 
-echo "تنزيل poppler $supported"
-curl -fsSL -o "$work/poppler.tar.xz" "https://poppler.freedesktop.org/poppler-$supported.tar.xz"
-echo "$checksum  $work/poppler.tar.xz" | sha256sum -c - >/dev/null || stop "الملف المنزل ليس كما ينبغي"
-tar -xf "$work/poppler.tar.xz" -C "$work"
-for file in "$here"/patches/*.patch; do
-	patch -s -p1 -d "$work/poppler-$supported" <"$file"
-done
+if [ -n "${POPPLER_ARABIC_FILE:-}" ]; then
+	cp "$POPPLER_ARABIC_FILE" "$work/$file"
+else
+	curl -fsSL -o "$work/$file" "$link" || stop "تعذر التنزيل"
+fi
+echo "$checksum  $work/$file" | sha256sum -c - >/dev/null 2>&1 || stop "الملف المنزل ليس كما ينبغي"
+tar -xzf "$work/$file" -C "$work"
 
-echo "البناء، وقد يأخذ دقائق"
-cmake -S "$work/poppler-$supported" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_BOOST=OFF -DENABLE_GLIB=OFF -DENABLE_CPP=OFF -DENABLE_QT5=OFF -DENABLE_QT6=OFF -DBUILD_MANUAL_TESTS=OFF -DBUILD_CPP_TESTS=OFF >"$work/log" 2>&1 || { tail -20 "$work/log" >&2; stop "لم يكتمل التجهيز"; }
-make -C "$work/build" -j"$(nproc)" poppler >"$work/log" 2>&1 || { tail -20 "$work/log" >&2; stop "لم يكتمل البناء"; }
+launcher() {
+	awk -v library="$1" -v program="$target" '
+		$0 == "library=\047@library@\047" { print "library=\047" library "\047"; next }
+		$0 == "program=\047@program@\047" { print "program=\047" program "\047"; next }
+		$0 == "parts=\047@parts@\047" { print "parts=\047" ENVIRON["PARTS"] "\047"; next }
+		{ print }' "$here/launcher.sh"
+}
+export PARTS="$parts"
+launcher "$work/poppler-arabic" >"$work/try"
+sh "$work/try" --poppler-arabic || stop "المكتبة لا توافق $program على هذا النظام، ولم يتغير شيء"
 
-built=$(basename "$(ls "$work"/build/libpoppler.so.* | grep -E 'so\.[0-9]+$')")
-for front in $(ldconfig -p | sed -n 's/.*=> \(.*libpoppler-\(glib\|qt6\|qt5\|cpp\)\.so\.[0-9]*\)$/\1/p'); do
-	if LD_LIBRARY_PATH=$work/build ldd -r "$front" 2>&1 | grep -q 'undefined symbol.*poppler'; then
-		stop "المكتبة المبنية لا توافق $front"
-	fi
-done
-
-mkdir -p "$library" "$bin"
-install -m 755 -s "$work/build/$built" "$library/new"
-mv "$library/new" "$library/$built"
-
-cat >"$work/wrapper" <<EOF
-#!/bin/sh
-library='$library'
-LD_LIBRARY_PATH="\$library\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" exec '$target' "\$@"
-EOF
-install -m 755 "$work/wrapper" "$wrapper"
+mkdir -p "$library/licenses" "$bin"
+install -m 644 "$work"/poppler-arabic/licenses/*.txt "$library/licenses/"
+install -m 755 "$work/poppler-arabic/libpoppler-glib.so.8" "$library/new"
+mv "$library/new" "$library/libpoppler-glib.so.8"
+rm -f "$library"/libpoppler.so.*
+launcher "$library" >"$work/launcher"
+install -m 755 "$work/launcher" "$wrapper"
 
 echo "تم. أغلق $program وافتحه من جديد"
 case :$PATH: in
