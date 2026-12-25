@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-version=26.12.0-2
-checksum=8be595fdf9bf563bca47de0977dcfe7194d0aca79090d8c1a02576b36f700cfc
+version=26.12.0-3
+checksum=5c21c714ed224420c9a0bcdb01eb7e3ac0c24d33bccadad58196da7a6e33179d
 file=poppler-arabic-$version-x86_64.tar.gz
 link=https://github.com/bilarabiya/poppler-arabic/releases/download/$version/$file
 here=$(cd "$(dirname "$0")" && pwd)

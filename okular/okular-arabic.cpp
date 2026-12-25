@@ -3,13 +3,13 @@
 #include <QMutex>
 #include <QString>
 #include <QUrl>
-#include <QSet>
 #include <core/area.h>
 #include <core/page.h>
 #include <core/textpage.h>
 #include <cstring>
 #include <dlfcn.h>
 #include <link.h>
+#include <algorithm>
 #include <memory>
 #include <poppler-qt6.h>
 #include <string>
@@ -29,6 +29,8 @@ public:
 
 namespace
 {
+const char FIND[] = "_ZNK6Okular4Page8findTextEiRK7QStringNS_15SearchDirectionEN2Qt15CaseSensitivityEPKNS_15RegularAreaRectE";
+
 struct Rectangle {
     double x1, y1, x2, y2;
 };
@@ -127,7 +129,22 @@ QHash<const void *, std::shared_ptr<Source>> documents;
 QHash<const void *, std::pair<std::shared_ptr<Source>, int>> pages;
 QHash<const void *, Okular::TextEntity::List> ready;
 thread_local std::unique_ptr<Okular::TextEntity::List> pending;
-QSet<const void *> ours;
+struct Folded {
+    QString letters;
+    QList<qsizetype> places;
+    bool ready = false;
+};
+
+struct Found {
+    qsizetype begin, end;
+};
+
+struct Text {
+    Folded folded[3];
+    QHash<int, Found> found;
+};
+
+QHash<const void *, std::shared_ptr<Text>> ours;
 thread_local bool fresh = false;
 
 bool arabic(const QString &text)
@@ -202,6 +219,59 @@ bool place(Okular::TextPage *page, const Okular::TextEntity::List &list)
     }
     std::swap(*ours, *theirs);
     return true;
+}
+
+enum How { Forgiving, Exact, ExactMarks };
+
+bool skipped(QChar c, How how)
+{
+    const bool mark = c.isMark() || c.unicode() == 0x640;
+    return (mark && how != ExactMarks) || c.category() == QChar::Other_Format;
+}
+
+QChar plain(QChar c)
+{
+    switch (c.unicode()) {
+    case 0x622:
+    case 0x623:
+    case 0x625:
+    case 0x671:
+        return QChar(0x627);
+    case 0x624:
+        return QChar(0x648);
+    case 0x626:
+    case 0x649:
+    case 0x6cc:
+        return QChar(0x64a);
+    case 0x629:
+    case 0x6c1:
+        return QChar(0x647);
+    case 0x6a9:
+        return QChar(0x643);
+    default:
+        return c.unicode() >= 0x660 && c.unicode() <= 0x6f9 && c.isDigit() ? QChar('0' + c.digitValue()) : c;
+    }
+}
+
+QString fold(const QString &text, How how)
+{
+    QString kept;
+    for (const QChar c : text.normalized(QString::NormalizationForm_KC)) {
+        if (!skipped(c, how)) {
+            kept += how == Forgiving ? plain(c.toCaseFolded()) : c;
+        }
+    }
+    return kept;
+}
+
+bool forArabic(const QString &query)
+{
+    bool digit = false, latin = false;
+    for (const QChar c : query) {
+        digit = digit || c.isDigit();
+        latin = latin || c.direction() == QChar::DirL;
+    }
+    return arabic(query) || (digit && !latin);
 }
 
 struct Line {
@@ -371,10 +441,11 @@ std::unique_ptr<Document> Document::load(const QString &path, const QByteArray &
     }();
     if (document && visible && reader().ready) {
         static const bool once = [] {
-            const char *name = "_ZN6Okular4Page11setTextPageEPNS_8TextPageE";
-            void *theirs = real<void *>(name), *ours = dlsym(RTLD_DEFAULT, name);
-            if (theirs && ours && theirs != ours) {
-                redirect(theirs, ours);
+            for (const char *name : { "_ZN6Okular4Page11setTextPageEPNS_8TextPageE", FIND }) {
+                void *theirs = real<void *>(name), *ours = dlsym(RTLD_DEFAULT, name);
+                if (theirs && ours && theirs != ours) {
+                    redirect(theirs, ours);
+                }
             }
             return true;
         }();
@@ -473,8 +544,66 @@ void Page::setTextPage(TextPage *text)
     QMutexLocker held(&lock);
     ours.remove(this);
     if (text && ready.contains(text) && place(text, ready.take(text))) {
-        ours.insert(this);
+        ours.insert(this, std::make_shared<Text>());
     }
+}
+
+RegularAreaRect *Page::findText(int id, const QString &query, SearchDirection direction, Qt::CaseSensitivity sensitivity, const RegularAreaRect *last) const
+{
+    static const auto call = real<RegularAreaRect *(*)(const Page *, int, const QString &, SearchDirection, Qt::CaseSensitivity, const RegularAreaRect *)>(FIND);
+    QMutexLocker held(&lock);
+    const auto text = ours.value(this);
+    const QString normal = query.normalized(QString::NormalizationForm_KC);
+    How how = Forgiving;
+    if (sensitivity == Qt::CaseSensitive) {
+        how = std::any_of(normal.begin(), normal.end(), [](QChar c) { return c.isMark() || c.unicode() == 0x640; }) ? ExactMarks : Exact;
+    }
+    const QString wanted = fold(normal, how);
+    if (!text || wanted.isEmpty() || !forArabic(normal)) {
+        held.unlock();
+        return call(this, id, query, direction, sensitivity, last);
+    }
+    if (last && last->isNull()) {
+        return nullptr;
+    }
+    const TextEntity::List letters = words(nullptr, TextPage::AnyPixelTextAreaInclusionBehaviour);
+    Folded &folded = text->folded[how];
+    if (!folded.ready) {
+        for (qsizetype i = 0; i < letters.size(); i++) {
+            const QString kept = fold(letters.at(i).text(), how);
+            folded.letters += kept;
+            folded.places.insert(folded.places.size(), kept.size(), i);
+        }
+        folded.ready = true;
+    }
+    const auto before = text->found.constFind(id);
+    const bool first = before == text->found.constEnd();
+    const auto position = [&](qsizetype letter) { return std::lower_bound(folded.places.begin(), folded.places.end(), letter) - folded.places.begin(); };
+    qsizetype at = -1;
+    if (direction == FromTop || (direction == NextResult && first)) {
+        at = folded.letters.indexOf(wanted);
+    } else if (direction == NextResult) {
+        at = folded.letters.indexOf(wanted, position(before->end));
+    } else {
+        const qsizetype stop = direction == PreviousResult && !first ? position(before->begin) : folded.letters.size();
+        at = stop >= wanted.size() ? folded.letters.lastIndexOf(wanted, stop - wanted.size()) : -1;
+    }
+    if (at < 0) {
+        text->found.remove(id);
+        return nullptr;
+    }
+    const qsizetype begin = folded.places.at(at);
+    qsizetype end = folded.places.at(at + wanted.size() - 1) + 1;
+    while (end < letters.size() && letters.at(end).text().at(0).isMark()) {
+        end++;
+    }
+    text->found.insert(id, { begin, end });
+    auto *area = new RegularAreaRect;
+    for (qsizetype i = begin; i < end; i++) {
+        area->append(letters.at(i).area());
+    }
+    area->simplify();
+    return area;
 }
 
 std::unique_ptr<RegularAreaRect> Page::textArea(const TextSelection &selection) const

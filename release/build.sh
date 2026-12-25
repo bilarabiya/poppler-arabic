@@ -1,6 +1,6 @@
 #!/bin/sh
 set -e
-version=26.12.0-2
+version=26.12.0-3
 export DEBIAN_FRONTEND=noninteractive SOURCE_DATE_EPOCH=1767225600 LC_ALL=C.UTF-8
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends g++ cmake make nasm pkg-config python3 libglib2.0-dev libglib2.0-dev-bin libcairo2-dev libfreetype-dev libfontconfig-dev libpng-dev libnss3-dev zlib1g-dev ca-certificates curl xz-utils patch >/dev/null

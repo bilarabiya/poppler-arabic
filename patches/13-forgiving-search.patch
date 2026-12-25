@@ -1,0 +1,121 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -3979,16 +3979,66 @@
+ 
+ constexpr Unicode arabicTatweel = 0x640;
+ 
++static bool isHiddenCharacter(Unicode u)
++{
++    return u == 0x61c || (u >= 0x200b && u <= 0x200f) || (u >= 0x202a && u <= 0x202e) || (u >= 0x2060 && u <= 0x2069) || u == 0xfeff;
++}
++
++static bool isDigit(Unicode u)
++{
++    return (u >= '0' && u <= '9') || (u >= 0x660 && u <= 0x669) || (u >= 0x6f0 && u <= 0x6f9);
++}
++
++static Unicode plainArabicLetter(Unicode u)
++{
++    switch (u) {
++    case 0x622:
++    case 0x623:
++    case 0x625:
++    case 0x671:
++        return 0x627;
++    case 0x624:
++        return 0x648;
++    case 0x626:
++    case 0x649:
++    case 0x6cc:
++        return 0x64a;
++    case 0x629:
++    case 0x6c1:
++        return 0x647;
++    case 0x6a9:
++        return 0x643;
++    default:
++        if (u >= 0x660 && u <= 0x669) {
++            return '0' + u - 0x660;
++        }
++        if (u >= 0x6f0 && u <= 0x6f9) {
++            return '0' + u - 0x6f0;
++        }
++        return u;
++    }
++}
++
++struct Comparison
++{
++    bool skipMarks = false;
++    bool skipTatweel = false;
++    bool skipHidden = false;
++    bool plainLetters = false;
++
++    bool skipped(Unicode u) const { return (skipMarks && isArabicMark(u)) || (skipTatweel && u == arabicTatweel) || (skipHidden && isHiddenCharacter(u)); }
++    Unicode letter(Unicode u) const { return plainLetters ? plainArabicLetter(u) : u; }
++};
++
+ struct ComparedText
+ {
+     Unicode *text = nullptr;
+     int len = 0;
+     const int *idx = nullptr;
+ 
+-    void set(Unicode *normalized, int normalizedLen, const int *normalizedIdx, bool skipMarks, bool skipTatweel)
++    void set(Unicode *normalized, int normalizedLen, const int *normalizedIdx, const Comparison &how)
+     {
+-        const auto skipped = [&](Unicode u) { return (skipMarks && isArabicMark(u)) || (skipTatweel && u == arabicTatweel); };
+-        if (std::none_of(normalized, normalized + normalizedLen, skipped)) {
++        if (std::none_of(normalized, normalized + normalizedLen, [&](Unicode u) { return how.skipped(u) || how.letter(u) != u; })) {
+             text = normalized;
+             len = normalizedLen;
+             idx = normalizedIdx;
+@@ -3997,8 +4047,8 @@
+         keptText.clear();
+         keptIdx.clear();
+         for (int i = 0; i < normalizedLen; ++i) {
+-            if (!skipped(normalized[i])) {
+-                keptText.push_back(normalized[i]);
++            if (!how.skipped(normalized[i])) {
++                keptText.push_back(how.letter(normalized[i]));
+                 keptIdx.push_back(normalizedIdx[i]);
+             }
+         }
+@@ -4073,8 +4123,23 @@
+ 
+     const std::span<const Unicode> searched(s2, len);
+     const bool arabic = std::ranges::any_of(searched, unicodeTypeR);
+-    const bool skipMarks = arabic && std::ranges::none_of(searched, isArabicMark);
+-    const bool skipTatweel = arabic && std::ranges::find(searched, arabicTatweel) == searched.end();
++    Comparison how;
++    how.skipHidden = arabic;
++    if (caseSensitive) {
++        how.skipMarks = arabic && std::ranges::none_of(searched, isArabicMark);
++        how.skipTatweel = arabic && std::ranges::find(searched, arabicTatweel) == searched.end();
++    } else {
++        how.skipMarks = how.skipTatweel = arabic;
++        how.plainLetters = arabic || std::ranges::any_of(searched, isDigit);
++        if (how.plainLetters && std::ranges::none_of(searched, unicodeTypeL)) {
++            ignoreDiacritics = false;
++        }
++    }
++    if (std::ranges::all_of(searched, [&](Unicode u) { return how.skipped(u); })) {
++        how = {};
++    }
++    len = std::remove_if(s2, s2 + len, [&](Unicode u) { return how.skipped(u); }) - s2;
++    std::transform(s2, s2 + len, s2, [&](Unicode u) { return how.letter(u); });
+     ComparedText lineText, nextlineText;
+ 
+     txt = nullptr;
+@@ -4156,9 +4221,9 @@
+                 nextline->normalized = unicodeNormalizeNFKC(nextline->text, nextline->len, &nextline->normalized_len, &nextline->normalized_idx, true);
+             }
+ 
+-            lineText.set(line->normalized, line->normalized_len, line->normalized_idx, skipMarks, skipTatweel);
++            lineText.set(line->normalized, line->normalized_len, line->normalized_idx, how);
+             if (matchAcrossLines && nextline) {
+-                nextlineText.set(nextline->normalized, nextline->normalized_len, nextline->normalized_idx, skipMarks, skipTatweel);
++                nextlineText.set(nextline->normalized, nextline->normalized_len, nextline->normalized_idx, how);
+             }
+ 
+             // convert the line to uppercase

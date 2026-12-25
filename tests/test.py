@@ -18,6 +18,10 @@ def count(name, word):
     return len(page(name).find_text(word))
 
 
+def exact(name, word):
+    return len(page(name).find_text_with_options(word, Poppler.FindFlags.CASE_SENSITIVE))
+
+
 def copied(name, rtl=True):
     p = page(name)
     width, height = p.get_size()
@@ -42,9 +46,33 @@ class Search(unittest.TestCase):
         self.assertEqual(count("pieces-and-marks.pdf", "العربية"), 4)
         self.assertEqual(count("pieces-and-marks.pdf", "اللغة"), 1)
 
-    def test_typed_marks_must_match(self):
-        self.assertEqual(count("pieces-and-marks.pdf", "كَتَبَ"), 1)
-        self.assertEqual(count("pieces-and-marks.pdf", "كُتِبَ"), 0)
+    def test_typed_marks_are_skipped(self):
+        self.assertEqual(count("pieces-and-marks.pdf", "كُتِبَ"), count("pieces-and-marks.pdf", "كتب"))
+        self.assertEqual(count("pieces-and-marks.pdf", "العـــربية"), 4)
+
+    def test_letters_people_leave_out(self):
+        for word in ("احمد", "أحمد", "الي", "إلي", "ألبيت"):
+            self.assertEqual(count("search-hamza.pdf", word), 1, word)
+        self.assertEqual(count("pieces-and-marks.pdf", "اللغه"), 1)
+
+    def test_digits(self):
+        self.assertEqual(count("pieces-and-marks.pdf", "٢٠٢٦"), count("pieces-and-marks.pdf", "2026"))
+        self.assertGreater(count("pieces-and-marks.pdf", "٢٠٢٦"), 0)
+
+    def test_different_letters_stay_different(self):
+        for word in ("احمذ", "ءحمد", "البيث"):
+            self.assertEqual(count("search-hamza.pdf", word), 0, word)
+
+    def test_a_mark_alone(self):
+        self.assertGreater(count("pieces-and-marks.pdf", "\u064e"), 0)
+        self.assertEqual(count("search-hamza.pdf", "\u064e"), 0)
+
+    def test_match_case_is_exact(self):
+        self.assertEqual(exact("search-hamza.pdf", "أحمد"), 1)
+        self.assertEqual(exact("search-hamza.pdf", "احمد"), 0)
+        self.assertEqual(exact("pieces-and-marks.pdf", "العربية"), 4)
+        self.assertEqual(exact("pieces-and-marks.pdf", "كَتَبَ"), 1)
+        self.assertEqual(exact("pieces-and-marks.pdf", "كُتِبَ"), 0)
 
     def test_english(self):
         self.assertEqual(count("pieces-and-marks.pdf", "linux"), 1)
