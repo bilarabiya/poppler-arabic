@@ -1,0 +1,19 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -5142,6 +5142,16 @@
+     x[1] = selection.x2;
+     y[1] = selection.y2;
+ 
++    if (!primaryLR) {
++        for (i = 0; i < 2; i++) {
++            if (x[i] <= 0 && y[i] <= 0) {
++                x[i] = pageWidth;
++            } else if (x[i] >= pageWidth && y[i] >= pageHeight) {
++                x[i] = 0;
++            }
++        }
++    }
++
+     xMin = pageWidth;
+     yMin = pageHeight;
+     xMax = 0.0;

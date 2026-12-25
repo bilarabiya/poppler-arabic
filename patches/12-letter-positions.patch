@@ -1,0 +1,251 @@
+--- a/poppler/TextOutputDev.cc
++++ b/poppler/TextOutputDev.cc
+@@ -4434,7 +4434,7 @@
+     void visitWord(TextWord *word, int begin, int end, const PDFRectangle &selection) override;
+     void endPage();
+ 
+-    GooString getText();
++    GooString getText(std::vector<PDFRectangle> *places = nullptr);
+     std::vector<std::vector<std::unique_ptr<TextWordSelection>>> takeWordList();
+ 
+ private:
+@@ -4516,14 +4516,7 @@
+     finishLine();
+ }
+ 
+-static void appendUnicode(Unicode c, const UnicodeMap *uMap, GooString *s)
+-{
+-    char buf[8];
+-    const int n = uMap->mapUnicode(c, buf, sizeof(buf));
+-    s->append(buf, n);
+-}
+-
+-static void appendLogical(const std::vector<Unicode> &visual, bool primaryLR, const UnicodeMap *uMap, GooString *s)
++static std::vector<int> logicalOrder(const std::vector<Unicode> &visual, bool primaryLR)
+ {
+     const auto isDigit = [](Unicode c) { return (c >= 0x30 && c <= 0x39) || (c >= 0x660 && c <= 0x669) || (c >= 0x6f0 && c <= 0x6f9); };
+     const auto leftToRight = [&](Unicode c) { return unicodeTypeL(c) || isDigit(c); };
+@@ -4533,11 +4526,13 @@
+     const auto inside = [&](int i) { return rtl ? leftToRight(visual[i]) || percentAfterDigit(i) : unicodeTypeR(visual[i]); };
+     const auto outside = [&](int i) { return rtl ? unicodeTypeR(visual[i]) : leftToRight(visual[i]); };
+     const int step = rtl ? -1 : 1;
++    std::vector<int> order;
++    order.reserve(len);
+ 
+     int i = rtl ? len - 1 : 0;
+     while (i >= 0 && i < len) {
+         if (!inside(i)) {
+-            appendUnicode(visual[i], uMap, s);
++            order.push_back(i);
+             i += step;
+             continue;
+         }
+@@ -4548,55 +4543,72 @@
+             }
+         }
+         for (int j = last;; j -= step) {
+-            appendUnicode(visual[j], uMap, s);
++            order.push_back(j);
+             if (j == i) {
+                 break;
+             }
+         }
+         i = last + step;
+     }
++    return order;
+ }
+ 
+-GooString TextSelectionDumper::getText()
++GooString TextSelectionDumper::getText(std::vector<PDFRectangle> *places)
+ {
+     GooString text;
+     const UnicodeMap *uMap;
+-    char eol[16];
+-    int eolLen;
+ 
+     if (!(uMap = globalParams->getTextEncoding())) {
+         return text;
+     }
+ 
+-    eolLen = uMap->mapUnicode(0x0a, eol, sizeof(eol));
+-
+     std::vector<Unicode> visual;
++    std::vector<PDFRectangle> boxes;
+     for (size_t i = 0; i < lines.size(); i++) {
+         const auto &line = lines[i];
+         const auto wordAt = [&](size_t j) -> const TextWordSelection & { return *line[page->primaryLR ? j : line.size() - 1 - j]; };
+ 
+         visual.clear();
++        boxes.clear();
+         for (size_t j = 0; j < line.size(); j++) {
+             const TextWordSelection &sel = wordAt(j);
+             for (int k = sel.begin; k < sel.end; ++k) {
+                 visual.push_back(sel.word->chars[k].text);
++                PDFRectangle box;
++                sel.word->getCharBBox(k, &box.x1, &box.y1, &box.x2, &box.y2);
++                boxes.push_back(box);
+             }
+             if (j < line.size() - 1 && sel.word->spaceAfter) {
+                 visual.push_back(0x20);
++                const TextWord *next = wordAt(j + 1).word;
++                boxes.emplace_back(sel.word->xMax, sel.word->yMin, next->xMin, sel.word->yMax);
+             }
+         }
+ 
+         const auto bracket = std::ranges::find_if(visual, [](Unicode c) { return c == 0x28 || c == 0x29; });
+         const bool mirrored = !page->primaryLR && bracket != visual.end() && *bracket == 0x29;
++        std::vector<int> order;
+         if (mirrored || std::ranges::any_of(visual, unicodeTypeR)) {
+-            appendLogical(visual, page->primaryLR, uMap, &text);
++            order = logicalOrder(visual, page->primaryLR);
+         } else {
+-            for (Unicode c : visual) {
+-                appendUnicode(c, uMap, &text);
++            for (size_t k = 0; k < visual.size(); k++) {
++                order.push_back(k);
+             }
+         }
+         if (i < lines.size() - 1) {
+-            text.append(eol, eolLen);
++            const PDFRectangle end = order.empty() ? PDFRectangle() : boxes[order.back()];
++            const double edge = page->primaryLR ? end.x2 : end.x1;
++            order.push_back(visual.size());
++            visual.push_back(0x0a);
++            boxes.emplace_back(edge, end.y2, edge, end.y2);
++        }
++        for (const int k : order) {
++            char buf[8];
++            const int n = uMap->mapUnicode(visual[k], buf, sizeof(buf));
++            text.append(buf, n);
++            if (places && n > 0) {
++                places->push_back(boxes[k]);
++            }
+         }
+     }
+ 
+@@ -5266,14 +5278,14 @@
+     return sizer.takeRegion();
+ }
+ 
+-GooString TextPage::getSelectionText(const PDFRectangle &selection, SelectionStyle style)
++GooString TextPage::getSelectionText(const PDFRectangle &selection, SelectionStyle style, std::vector<PDFRectangle> *places)
+ {
+     TextSelectionDumper dumper(this);
+ 
+     visitSelection(&dumper, selection, style);
+     dumper.endPage();
+ 
+-    return dumper.getText();
++    return dumper.getText(places);
+ }
+ 
+ std::vector<std::vector<std::unique_ptr<TextWordSelection>>> TextPage::getSelectionWords(const PDFRectangle &selection, SelectionStyle style)
+--- a/poppler/TextOutputDev.h
++++ b/poppler/TextOutputDev.h
+@@ -639,7 +639,7 @@
+ 
+     std::vector<PDFRectangle *> *getSelectionRegion(const PDFRectangle &selection, SelectionStyle style, double scale);
+ 
+-    GooString getSelectionText(const PDFRectangle &selection, SelectionStyle style);
++    GooString getSelectionText(const PDFRectangle &selection, SelectionStyle style, std::vector<PDFRectangle> *places = nullptr);
+ 
+     [[nodiscard]] std::vector<std::vector<std::unique_ptr<TextWordSelection>>> getSelectionWords(const PDFRectangle &selection, SelectionStyle style);
+ 
+--- a/glib/poppler-page.cc
++++ b/glib/poppler-page.cc
+@@ -2401,83 +2401,26 @@
+  **/
+ gboolean poppler_page_get_text_layout_for_area(PopplerPage *page, PopplerRectangle *area, PopplerRectangle **rectangles, guint *n_rectangles)
+ {
+-    TextPage *text;
+-    PopplerRectangle *rect;
+-    PDFRectangle selection;
+-    guint offset = 0;
+-    guint n_rects = 0;
+-    gdouble x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+-    gdouble x3, y3, x4, y4;
+-
+     g_return_val_if_fail(POPPLER_IS_PAGE(page), FALSE);
+     g_return_val_if_fail(area != nullptr, FALSE);
+ 
+     *n_rectangles = 0;
+ 
+-    selection.x1 = area->x1;
+-    selection.y1 = area->y1;
+-    selection.x2 = area->x2;
+-    selection.y2 = area->y2;
+-
+-    text = poppler_page_get_text_page(page);
+-    std::vector<std::vector<std::unique_ptr<TextWordSelection>>> word_list = text->getSelectionWords(selection, selectionStyleGlyph);
+-    if (word_list.empty()) {
++    const PDFRectangle selection(area->x1, area->y1, area->x2, area->y2);
++    std::vector<PDFRectangle> places;
++    poppler_page_get_text_page(page)->getSelectionText(selection, selectionStyleGlyph, &places);
++    if (places.empty()) {
+         return FALSE;
+     }
+ 
+-    n_rects += word_list.size() - 1;
+-    for (const std::vector<std::unique_ptr<TextWordSelection>> &line_words : word_list) {
+-        n_rects += line_words.size() - 1;
+-        for (std::size_t j = 0; j < line_words.size(); j++) {
+-            const TextWordSelection *word_sel = line_words[j].get();
+-            n_rects += word_sel->getEnd() - word_sel->getBegin();
+-            if (!word_sel->getWord()->hasSpaceAfter() && j < line_words.size() - 1) {
+-                n_rects--;
+-            }
+-        }
+-    }
+-
+-    *rectangles = g_new(PopplerRectangle, n_rects);
+-    *n_rectangles = n_rects;
+-
+-    for (size_t i = 0; i < word_list.size(); i++) {
+-        std::vector<std::unique_ptr<TextWordSelection>> &line_words = word_list[i];
+-        for (std::size_t j = 0; j < line_words.size(); j++) {
+-            TextWordSelection *word_sel = line_words[j].get();
+-            const TextWord *word = word_sel->getWord();
+-            int end = word_sel->getEnd();
+-
+-            for (int k = word_sel->getBegin(); k < end; k++) {
+-                rect = *rectangles + offset;
+-                word->getCharBBox(k, &(rect->x1), &(rect->y1), &(rect->x2), &(rect->y2));
+-                offset++;
+-            }
+-
+-            rect = *rectangles + offset;
+-            word->getBBox(&x1, &y1, &x2, &y2);
+-
+-            if (word->hasSpaceAfter() && j < line_words.size() - 1) {
+-                TextWordSelection *next_word_sel = line_words[j + 1].get();
+-
+-                next_word_sel->getWord()->getBBox(&x3, &y3, &x4, &y4);
+-                // space is from one word to other and with the same height as
+-                // first word.
+-                rect->x1 = x2;
+-                rect->y1 = y1;
+-                rect->x2 = x3;
+-                rect->y2 = y2;
+-                offset++;
+-            }
+-        }
+-
+-        if (i < word_list.size() - 1 && offset > 0) {
+-            // end of line
+-            rect->x1 = x2;
+-            rect->y1 = y2;
+-            rect->x2 = x2;
+-            rect->y2 = y2;
+-            offset++;
+-        }
++    *rectangles = g_new(PopplerRectangle, places.size());
++    *n_rectangles = places.size();
++    for (size_t i = 0; i < places.size(); i++) {
++        PopplerRectangle *rect = *rectangles + i;
++        rect->x1 = places[i].x1;
++        rect->y1 = places[i].y1;
++        rect->x2 = places[i].x2;
++        rect->y2 = places[i].y2;
+     }
+     return TRUE;
+ }

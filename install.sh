@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-version=26.12.0-1
-checksum=9b4ad419410ca6dd2a5c0f73b4102abec97640ddc7c399e5c9b282a28ea1a1f8
+version=26.12.0-2
+checksum=8be595fdf9bf563bca47de0977dcfe7194d0aca79090d8c1a02576b36f700cfc
 file=poppler-arabic-$version-x86_64.tar.gz
 link=https://github.com/bilarabiya/poppler-arabic/releases/download/$version/$file
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,7 +26,7 @@ if [ "$program" = undo ]; then
 			echo "أزيل $path"
 		fi
 	done
-	rm -f "$library"/libpoppler.so.* "$library"/libpoppler-glib.so.8 "$library"/licenses/*.txt
+	rm -f "$library"/libpoppler.so.* "$library"/libpoppler-glib.so.8 "$library"/libokular-arabic.so "$library"/licenses/*.txt
 	[ ! -d "$library/licenses" ] || rmdir "$library/licenses"
 	[ ! -d "$library" ] || rmdir "$library"
 	echo "عاد كل شيء كما كان"
@@ -55,15 +55,23 @@ if [ -e "$wrapper" ] || [ -L "$wrapper" ]; then
 	ours "$wrapper" || stop "الملف $wrapper موجود، ولن أستبدله"
 fi
 
+folder="*/$program/*"
+needs='libpoppler-glib\.so\.8'
+part=
+if [ "$program" = okular ]; then
+	folder='*/qt6/plugins/okular_generators/okularGenerator_poppler.so'
+	needs='libpoppler-qt6\.so'
+	part=libokular-arabic.so
+fi
 parts=$({
 	echo "$target"
-	find /usr/lib /usr/lib64 /usr/libexec -path "*/$program/*" -name '*.so*' -type f 2>/dev/null
+	find /usr/lib /usr/lib64 /usr/libexec -path "$folder" -name '*.so*' -type f 2>/dev/null
 } | while read -r path; do
 	path=$(readlink -f "$path")
 	case $path in *' '*) continue ;; esac
-	! grep -q 'libpoppler-glib\.so\.8' "$path" || echo "$path"
+	! grep -q "$needs" "$path" || echo "$path"
 done | sort -u)
-[ -n "$parts" ] || stop "لا يقرأ $program ملفات PDF بمكتبة poppler-glib، فلا ينفعه هذا الإصلاح"
+[ -n "$parts" ] || stop "لا يقرأ $program ملفات PDF بمكتبة poppler-glib أو بنسخة Qt 6 منها، فلا ينفعه هذا الإصلاح"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/poppler-arabic.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -78,10 +86,11 @@ echo "$checksum  $work/$file" | sha256sum -c - >/dev/null 2>&1 || stop "المل
 tar -xzf "$work/$file" -C "$work"
 
 launcher() {
-	awk -v library="$1" -v program="$target" '
+	awk -v library="$1" -v program="$target" -v part="$part" '
 		$0 == "library=\047@library@\047" { print "library=\047" library "\047"; next }
 		$0 == "program=\047@program@\047" { print "program=\047" program "\047"; next }
 		$0 == "parts=\047@parts@\047" { print "parts=\047" ENVIRON["PARTS"] "\047"; next }
+		$0 == "beside=\047@beside@\047" { print "beside=\047" (part ? library "/" part : "") "\047"; next }
 		{ print }' "$here/launcher.sh"
 }
 export PARTS="$parts"
@@ -92,6 +101,8 @@ mkdir -p "$library/licenses" "$bin"
 install -m 644 "$work"/poppler-arabic/licenses/*.txt "$library/licenses/"
 install -m 755 "$work/poppler-arabic/libpoppler-glib.so.8" "$library/new"
 mv "$library/new" "$library/libpoppler-glib.so.8"
+install -m 755 "$work/poppler-arabic/libokular-arabic.so" "$library/new"
+mv "$library/new" "$library/libokular-arabic.so"
 rm -f "$library"/libpoppler.so.*
 launcher "$library" >"$work/launcher"
 install -m 755 "$work/launcher" "$wrapper"

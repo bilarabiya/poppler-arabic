@@ -63,6 +63,20 @@ class Text(unittest.TestCase):
         for part in ("اللُّغَةُ الْعَرَبِيَّةُ", "كَتَبَ النَّاسُ بِالْعَرَبِيَّةِ الشِّعْرَ والعلوم والرسائل، وما", "Linux و PDF", "2026."):
             self.assertIn(part, text)
 
+    def test_whole_page(self):
+        for name in ("lam-alef.pdf", "pieces-and-marks.pdf", "stored-backwards.pdf"):
+            self.assertEqual(page(name).get_text(), copied(name), name)
+
+    def test_letter_positions(self):
+        for name in ("lam-alef.pdf", "pieces-and-marks.pdf", "search-top-line.pdf"):
+            text, (_, places) = page(name).get_text(), page(name).get_text_layout()
+            self.assertEqual(len(text), len(places), name)
+        text, (_, places) = page("pieces-and-marks.pdf").get_text(), page("pieces-and-marks.pdf").get_text_layout()
+        word = [places[text.index("الرسائل") + i] for i in range(7)]
+        self.assertEqual([place.x1 for place in word], sorted((place.x1 for place in word), reverse=True))
+        latin = [places[text.index("Linux") + i] for i in range(5)]
+        self.assertEqual([place.x1 for place in latin], sorted(place.x1 for place in latin))
+
     def test_english(self):
         self.assertEqual(copied("search-top-line.pdf", rtl=False), "Hello first line\nHello second line")
 
