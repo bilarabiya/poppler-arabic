@@ -7,10 +7,12 @@
 
 ### ابحث في ملفات PDF العربية وانسخ منها
 
+<p align="center" dir="rtl">
 <a href="https://github.com/bilarabiya/poppler-arabic/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/version-dark.svg"><img alt="الإصدار" src="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/version-light.svg"></picture></a>
 <a href="https://github.com/bilarabiya/poppler-arabic/actions/workflows/test.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/tests-dark.svg"><img alt="الاختبارات" src="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/tests-light.svg"></picture></a>
 <a href="https://github.com/bilarabiya/poppler-arabic/blob/main/LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/license-dark.svg"><img alt="الرخصة" src="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/license-light.svg"></picture></a>
 <a href="https://bilarabiya.github.io/projects/poppler-arabic/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/page-dark.svg"><img alt="الشرح في الموقع" src="https://raw.githubusercontent.com/bilarabiya/.github/main/badges/poppler-arabic/page-light.svg"></picture></a>
+</p>
 
 </div>
 
